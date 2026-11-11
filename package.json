@@ -1,0 +1,16 @@
+{
+  "name": "fabrica-telegram-bot",
+  "version": "1.0.0",
+  "description": "Bot de Telegram para revisión y control de videos de la fábrica de videos virales",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js"
+  },
+  "keywords": [
+    "telegram",
+    "bot",
+    "videos-virales"
+  ],
+  "author": "",
+  "license": "ISC"
+}

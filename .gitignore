@@ -1,0 +1,10 @@
+﻿# Secretos — nunca versionar
+.env
+.env.*
+!.env.example
+# Dependencias y logs
+node_modules/
+*.log
+# Sistema
+.DS_Store
+Thumbs.db
