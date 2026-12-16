@@ -1,4 +1,4 @@
-﻿# Secretos — nunca versionar
+# Secretos — nunca versionar
 .env
 .env.*
 !.env.example
@@ -8,3 +8,41 @@ node_modules/
 # Sistema
 .DS_Store
 Thumbs.db
+# --- Exclusiones reforzadas 2026-12-15 (seguridad, medios, respaldos, cachés) ---
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+*credentials*.json
+*service-account*.json
+*secret*.json
+*token*.json
+*cookies*.db
+*cookies*.json
+secrets/
+*.mp4
+*.wav
+*.mov
+*.avi
+*.mkv
+*.mp3
+*.flac
+*.webm
+*.m4a
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+.cache/
+*.bak
+*.old
+*.orig
+*.zip
+*.rar
+*.7z
+*.tar
+*.gz

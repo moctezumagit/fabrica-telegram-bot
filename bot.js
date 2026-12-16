@@ -46,12 +46,26 @@ if (!TOKEN) {
 }
 
 // Rutas de trabajo
-const RESUMEN_PATH = process.env.RESUMEN_LOTE_PATH || path.resolve(__dirname, '..', 'fabricavideosviralesia', 'LOTE-02', 'RESUMEN-LOTE.md');
+const RESUMEN_PATH = process.env.RESUMEN_LOTE_PATH || path.resolve(__dirname, '..', 'fabricavideosviralesia', 'LOTE-04', 'RESUMEN-LOTE.md');
 const APROBACIONES_PATH = path.resolve(__dirname, 'APROBACIONES.md');
 
 // 2. Cliente HTTPS nativo para la API de Telegram
 function telegramRequest(method, payload = null) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const safeResolve = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+    const safeReject = (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+
     const data = payload ? JSON.stringify(payload) : null;
     const options = {
       hostname: 'api.telegram.org',
@@ -71,27 +85,30 @@ function telegramRequest(method, payload = null) {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; });
+      res.on('error', (err) => {
+        safeReject(err);
+      });
       res.on('end', () => {
         try {
           const parsed = JSON.parse(body);
           if (parsed.ok) {
-            resolve(parsed.result);
+            safeResolve(parsed.result);
           } else {
-            reject(new Error(parsed.description || 'Error de Telegram API'));
+            safeReject(new Error(parsed.description || 'Error de Telegram API'));
           }
         } catch (e) {
-          reject(new Error(`Respuesta inválida: ${body}`));
+          safeReject(new Error(`Respuesta inválida: ${body}`));
         }
       });
     });
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('Timeout de red en Telegram request'));
+      safeReject(new Error('Timeout de red en Telegram request'));
     });
 
     req.on('error', (err) => {
-      reject(err);
+      safeReject(err);
     });
 
     if (data) {
@@ -104,8 +121,22 @@ function telegramRequest(method, payload = null) {
 // 3. Envío de video con multipart/form-data nativo
 function sendVideoMultipart(chatId, videoPath, caption = '', replyMarkup = null) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const safeResolve = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+    const safeReject = (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+
     if (!fs.existsSync(videoPath)) {
-      return reject(new Error(`Archivo no encontrado: ${videoPath}`));
+      return safeReject(new Error(`Archivo no encontrado: ${videoPath}`));
     }
 
     const boundary = '----WebKitFormBoundary' + Date.now().toString(16) + Math.random().toString(36).substring(2);
@@ -157,27 +188,30 @@ function sendVideoMultipart(chatId, videoPath, caption = '', replyMarkup = null)
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; });
+      res.on('error', (err) => {
+        safeReject(err);
+      });
       res.on('end', () => {
         try {
           const parsed = JSON.parse(body);
           if (parsed.ok) {
-            resolve(parsed.result);
+            safeResolve(parsed.result);
           } else {
-            reject(new Error(parsed.description || 'Error enviando video'));
+            safeReject(new Error(parsed.description || 'Error enviando video'));
           }
         } catch (e) {
-          reject(new Error(`Respuesta inválida: ${body}`));
+          safeReject(new Error(`Respuesta inválida: ${body}`));
         }
       });
     });
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('Timeout enviando video'));
+      safeReject(new Error('Timeout enviando video'));
     });
 
     req.on('error', (err) => {
-      reject(err);
+      safeReject(err);
     });
 
     req.write(payload);
@@ -186,13 +220,14 @@ function sendVideoMultipart(chatId, videoPath, caption = '', replyMarkup = null)
 }
 
 // 4. Parseo de RESUMEN-LOTE.md
-function parseResumenLote() {
-  if (!fs.existsSync(RESUMEN_PATH)) {
+function parseResumenLote(customPath = null) {
+  const targetPath = customPath || RESUMEN_PATH;
+  if (!fs.existsSync(targetPath)) {
     return { exists: false, videos: [], rawText: '' };
   }
 
-  const content = fs.readFileSync(RESUMEN_PATH, 'utf8');
-  const baseDir = path.dirname(RESUMEN_PATH);
+  const content = fs.readFileSync(targetPath, 'utf8');
+  const baseDir = path.dirname(targetPath);
   const videos = [];
 
   // Buscar menciones de archivos .mp4 en tablas, listas o texto
@@ -218,20 +253,25 @@ function parseResumenLote() {
     }
   }
 
-  // Si no se encontraron menciones explícitas de archivos mp4 en el markdown, revisar si existen mp4 en la carpeta del lote
+  // Si no se encontraron menciones explícitas de archivos mp4 en el markdown, revisar si existen mp4 en la carpeta del lote o en videos/
   if (videos.length === 0 && fs.existsSync(baseDir)) {
     try {
-      const dirFiles = fs.readdirSync(baseDir);
-      for (const f of dirFiles) {
-        if (f.toLowerCase().endsWith('.mp4')) {
-          const resolvedPath = path.resolve(baseDir, f);
-          videos.push({
-            id: f.replace(/\.mp4$/i, ''),
-            name: f,
-            path: resolvedPath,
-            exists: true
-          });
+      const candidates = [baseDir, path.join(baseDir, 'videos')];
+      for (const cDir of candidates) {
+        if (!fs.existsSync(cDir)) continue;
+        const dirFiles = fs.readdirSync(cDir);
+        for (const f of dirFiles) {
+          if (f.toLowerCase().endsWith('.mp4') && !f.includes('-comprimido')) {
+            const resolvedPath = path.resolve(cDir, f);
+            videos.push({
+              id: f.replace(/\.mp4$/i, ''),
+              name: f,
+              path: resolvedPath,
+              exists: true
+            });
+          }
         }
+        if (videos.length > 0) break;
       }
     } catch {
       // Fallback silencioso
@@ -275,7 +315,10 @@ async function handleCommand(chatId, text, user) {
       `Bienvenido al sistema de revisión y control de producción.\n\n` +
       `📋 *Comandos:*\n` +
       `• /estado - Muestra el estado del lote y qué videos están listos para revisión.\n` +
-      `• /lote - Lista los videos listos y envía los MP4 con botones para Aprobar o Rechazar.`;
+      `• /lote - Envía los 5 videos de la Tanda 4 (Lote 04) con botones para Aprobar o Rechazar.\n` +
+      `• /lote3 - Envía los 5 videos de la Tanda 3 (Lote 03) con botones para Aprobar o Rechazar.\n` +
+      `• /cinetico - Envía los 2 videos de prueba de tipografía cinética con botones Aprobar/Rechazar.\n` +
+      `• /tracker - Abre el tracker de la meta de videos de la fábrica (alias: /progreso).`;
     await telegramRequest('sendMessage', {
       chat_id: chatId,
       text: welcome,
@@ -289,13 +332,13 @@ async function handleCommand(chatId, text, user) {
     if (!resumen.exists) {
       await telegramRequest('sendMessage', {
         chat_id: chatId,
-        text: 'ℹ️ Todavía no hay resumen disponible para este lote (el archivo `LOTE-02/RESUMEN-LOTE.md` aún no existe).',
+        text: 'ℹ️ Todavía no hay resumen disponible para este lote (el archivo `LOTE-04/RESUMEN-LOTE.md` aún no existe).',
         parse_mode: 'Markdown'
       });
       return;
     }
 
-    let msg = `📊 *Estado del Lote 02*\n\n`;
+    let msg = `📊 *Estado del Lote 04*\n\n`;
     if (resumen.videos.length > 0) {
       msg += `*Videos listos para revisión (${resumen.videos.length}):*\n`;
       resumen.videos.forEach((v, idx) => {
@@ -317,7 +360,7 @@ async function handleCommand(chatId, text, user) {
     return;
   }
 
-  if (cmd === '/lote') {
+  if (cmd === '/lote' || cmd === '/lote4') {
     const resumen = parseResumenLote();
     if (!resumen.exists) {
       await telegramRequest('sendMessage', {
@@ -339,7 +382,7 @@ async function handleCommand(chatId, text, user) {
 
     await telegramRequest('sendMessage', {
       chat_id: chatId,
-      text: `📦 *Enviando ${resumen.videos.length} video(s) del lote para revisión...*`,
+      text: `📦 *Enviando ${resumen.videos.length} video(s) de la Tanda 4 (Lote 04) para revisión...*`,
       parse_mode: 'Markdown'
     });
 
@@ -374,6 +417,146 @@ async function handleCommand(chatId, text, user) {
         });
       }
     }
+    return;
+  }
+
+  if (cmd === '/lote3') {
+    const resumenLote3 = path.resolve(__dirname, '..', 'fabricavideosviralesia', 'LOTE-03', 'RESUMEN-LOTE.md');
+    const resumen = parseResumenLote(resumenLote3);
+    if (!resumen.exists) {
+      await telegramRequest('sendMessage', {
+        chat_id: chatId,
+        text: 'ℹ️ Todavía no hay resumen del Lote 03 ni videos listos para revisión.',
+        parse_mode: 'Markdown'
+      });
+      return;
+    }
+
+    if (resumen.videos.length === 0) {
+      await telegramRequest('sendMessage', {
+        chat_id: chatId,
+        text: 'ℹ️ No se detectaron videos listos para revisión en el resumen del Lote 03.',
+        parse_mode: 'Markdown'
+      });
+      return;
+    }
+
+    await telegramRequest('sendMessage', {
+      chat_id: chatId,
+      text: `📦 *Enviando ${resumen.videos.length} video(s) de la Tanda 3 (Lote 03) para revisión...*`,
+      parse_mode: 'Markdown'
+    });
+
+    for (const v of resumen.videos) {
+      let sendPath = v.path;
+      const compressedCandidate = v.path.replace(/\.mp4$/i, '-comprimido.mp4');
+      if (fs.existsSync(compressedCandidate)) {
+        sendPath = compressedCandidate;
+      }
+
+      const keyboard = {
+        inline_keyboard: [
+          [
+            { text: '✅ Aprobar', callback_data: `aprobar:${v.name}` },
+            { text: '❌ Rechazar', callback_data: `rechazar:${v.name}` }
+          ]
+        ]
+      };
+
+      if (fs.existsSync(sendPath)) {
+        try {
+          await sendVideoMultipart(chatId, sendPath, `🎬 Video: *${v.name}*`, keyboard);
+        } catch (err) {
+          await telegramRequest('sendMessage', {
+            chat_id: chatId,
+            text: `🎬 Video: *${v.name}*\n⚠️ Error enviando archivo: ${err.message}`,
+            reply_markup: keyboard,
+            parse_mode: 'Markdown'
+          });
+        }
+      } else {
+        await telegramRequest('sendMessage', {
+          chat_id: chatId,
+          text: `🎬 Video: *${v.name}*\n⚠️ Archivo no encontrado en: \`${v.path}\``,
+          reply_markup: keyboard,
+          parse_mode: 'Markdown'
+        });
+      }
+    }
+    return;
+  }
+
+  if (cmd === '/cinetico' || cmd === '/cineticos') {
+    const kineticVideos = [
+      {
+        name: 'video-05-cinetico-final.mp4',
+        path: 'C:\\Users\\User\\Documents\\REPOSITORIOSANTIGRAVITY\\hyperframes-prueba\\video-05-cinetico-final.mp4',
+        desc: '60.16 s — con escena "Comenta AMEN"'
+      },
+      {
+        name: 'video-05-cinetico-sin-comenta-amen-final.mp4',
+        path: 'C:\\Users\\User\\Documents\\REPOSITORIOSANTIGRAVITY\\hyperframes-prueba\\video-05-cinetico-sin-comenta-amen-final.mp4',
+        desc: '50.46 s — versión limpia'
+      }
+    ];
+
+    await telegramRequest('sendMessage', {
+      chat_id: chatId,
+      text: `🎬 *Enviando los 2 videos de la prueba de tipografía cinética para revisión...*`,
+      parse_mode: 'Markdown'
+    });
+
+    for (const v of kineticVideos) {
+      const keyboard = {
+        inline_keyboard: [
+          [
+            { text: '✅ Aprobar', callback_data: `aprobar:${v.name}` },
+            { text: '❌ Rechazar', callback_data: `rechazar:${v.name}` }
+          ]
+        ]
+      };
+
+      if (fs.existsSync(v.path)) {
+        try {
+          await sendVideoMultipart(chatId, v.path, `✨ *Tipografía Cinética*\n🎬 *${v.name}*\n⏱️ ${v.desc}`, keyboard);
+        } catch (err) {
+          await telegramRequest('sendMessage', {
+            chat_id: chatId,
+            text: `🎬 Video: *${v.name}*\n⚠️ Error enviando archivo: ${err.message}`,
+            reply_markup: keyboard,
+            parse_mode: 'Markdown'
+          });
+        }
+      } else {
+        await telegramRequest('sendMessage', {
+          chat_id: chatId,
+          text: `🎬 Video: *${v.name}*\n⚠️ Archivo no encontrado en: \`${v.path}\``,
+          reply_markup: keyboard,
+          parse_mode: 'Markdown'
+        });
+      }
+    }
+    return;
+  }
+
+  if (cmd === '/tracker' || cmd === '/progreso') {
+    const trackerUrl = 'https://muse.ai/s/tracker-ypp-fabrica-de-videos-virales-xuz6xlxkxa3xdxzv4/m5lO3dCjxo2M-DVPQmKJHeAYRToyz02abeZ5ma7EFP8';
+    const msg =
+      `🎯 *Tracker de Metas - Fábrica de Videos Virales*\n\n` +
+      `Accede al panel de seguimiento del avance del lote y monetización:\n` +
+      `${trackerUrl}`;
+    await telegramRequest('sendMessage', {
+      chat_id: chatId,
+      text: msg,
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '📊 Abrir Tracker', url: trackerUrl }
+          ]
+        ]
+      }
+    });
     return;
   }
 }
@@ -451,13 +634,28 @@ async function startPolling() {
         }
       }
     } catch (err) {
-      // Esperar 3 segundos antes de reintentar ante fallos de conexión
+      console.error('⚠️ Error en ciclo de polling:', err.message);
+      const isConflict = err.message && err.message.includes('Conflict');
+      const waitMs = isConflict ? 15000 : 3000;
+      if (isConflict) {
+        console.warn('⚠️ Se detectó otra instancia ejecutando getUpdates. Esperando 15s antes de reintentar...');
+      }
+      // Esperar antes de reintentar ante fallos de conexión
       if (running) {
-        await new Promise((res) => setTimeout(res, 3000));
+        await new Promise((res) => setTimeout(res, waitMs));
       }
     }
   }
 }
+
+// Prevención de caídas por errores no controlados o desconexiones de red
+process.on('uncaughtException', (err) => {
+  console.error('⚠️ Excepción no capturada:', err.message);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('⚠️ Promesa no manejada:', reason && reason.message ? reason.message : reason);
+});
 
 // Cierre ordenado
 process.on('SIGINT', () => {
@@ -472,4 +670,18 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 
-startPolling();
+// Heartbeat para mantener activo el bucle de eventos ante desconexiones de red
+setInterval(() => {}, 60000);
+
+async function runBot() {
+  while (running) {
+    try {
+      await startPolling();
+    } catch (err) {
+      console.error('⚠️ Error crítico en startPolling, reiniciando en 5s:', err.message);
+      await new Promise((res) => setTimeout(res, 5000));
+    }
+  }
+}
+
+runBot();
